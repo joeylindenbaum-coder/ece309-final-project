@@ -1,0 +1,1 @@
+/usr/bin/c++ -include unistd.h -arch arm64 -Wl,-search_paths_first -Wl,-headerpad_max_install_names -fsanitize=address,undefined CMakeFiles/test_final.dir/tests/final/test_final.cpp.o -o test_final  libharness_core.a

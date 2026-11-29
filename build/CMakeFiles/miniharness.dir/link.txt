@@ -1,0 +1,1 @@
+/usr/bin/c++ -include unistd.h -arch arm64 -Wl,-search_paths_first -Wl,-headerpad_max_install_names -fsanitize=address,undefined CMakeFiles/miniharness.dir/src/main.cpp.o -o miniharness  libharness_core.a

@@ -1,0 +1,8 @@
+/Users/joeylindenbaum/Downloads/Final_starter/build/CMakeFiles/harness_core.dir
+/Users/joeylindenbaum/Downloads/Final_starter/build/CMakeFiles/miniharness.dir
+/Users/joeylindenbaum/Downloads/Final_starter/build/CMakeFiles/test_p2.dir
+/Users/joeylindenbaum/Downloads/Final_starter/build/CMakeFiles/test_loop.dir
+/Users/joeylindenbaum/Downloads/Final_starter/build/CMakeFiles/test_final.dir
+/Users/joeylindenbaum/Downloads/Final_starter/build/CMakeFiles/test.dir
+/Users/joeylindenbaum/Downloads/Final_starter/build/CMakeFiles/edit_cache.dir
+/Users/joeylindenbaum/Downloads/Final_starter/build/CMakeFiles/rebuild_cache.dir
