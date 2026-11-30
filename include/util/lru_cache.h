@@ -49,14 +49,58 @@ public:
     //      pointer to its value (valid until the next put/erase/clear).
     // Miss: counts a miss and returns nullptr.
     const Value* get(const Key& key) {
-        // TODO
+        // done
         // Clue: look keys up with  auto it = map_.find(key);  and compare
         // with map_.end(). Do NOT use map_[key] to look up: on a miss it
         // INSERTS the key (with a nullptr node), size() grows, and a later
         // put() crashes far away from the real bug.
-        (void)key;
-        return nullptr;
+
+
+        auto mapEntryForKey = map_.find(key);
+        bool keyExistsInCache = mapEntryForKey != map_.end();
+
+        if (keyExistsInCache) {
+
+            stats_.hits += 1;
+            Node* nodeToAccess = mapEntryForKey->second;
+
+            if (nodeToAccess != head_) {
+
+                Node* previousNode = nodeToAccess->prev;
+                Node* nextNode = nodeToAccess->next;
+
+
+
+                // disconnect the node
+
+                previousNode->next = nextNode;
+
+                if (nextNode != nullptr) {
+                    nextNode->prev = previousNode;
+                } 
+                else {
+                    tail_ = previousNode;
+                }
+
+                // place the same node before the old head
+                Node* oldHead = head_;
+
+                nodeToAccess->prev = nullptr;
+                nodeToAccess->next = oldHead;
+                oldHead->prev = nodeToAccess;
+                head_ = nodeToAccess;
+
+            }
+
+            return &nodeToAccess->value;
+        } 
+        else {
+            stats_.misses += 1;
+            return nullptr;
+        }
     }
+
+
 
     // Key present: replaces its value and marks it most recently used (no
     //   eviction, no hit/miss counted).
@@ -64,39 +108,172 @@ public:
     //   (counting one eviction), then inserts the new entry as most recently
     //   used. With capacity 0, does nothing.
     void put(const Key& key, Value value) {
-        // TODO
+        // done
         // Clue (eviction): victim = tail_; unlink it; erase victim->key from
         // the map; THEN delete victim. Reading victim->key after delete is a
         // heap-use-after-free (ASan may show it as a SEGV inside hashtable
         // code: look for the first stack frame in lru_cache.h).
         // Clue: create nodes with  new Node{key, std::move(value), nullptr, nullptr}.
-        (void)key;
-        (void)value;
+        
+        
+        
+        if (capacity_ == 0) {
+                return;
+            }
+
+
+
+            auto mapEntryForKey = map_.find(key);
+            bool keyExistsInCache = mapEntryForKey != map_.end();
+
+
+            if (keyExistsInCache) {
+
+                Node* nodeToUpdate = mapEntryForKey->second;
+                nodeToUpdate->value = std::move(value);
+
+
+
+                // the updated entry becomes the most recently used entry
+                if (nodeToUpdate != head_) {
+                    Node* previousNode = nodeToUpdate->prev;
+                    Node* nextNode = nodeToUpdate->next;
+                    
+                    
+                    // skip the node
+
+                    previousNode->next = nextNode;
+
+                    if (nextNode != nullptr) {
+                        nextNode->prev = previousNode;
+                    } 
+                    else {
+                        tail_ = previousNode;
+                    }
+                    // update the tail if we skipped the last node
+
+
+                    Node* oldHead = head_;
+                    // turn the node to update into the head
+                    nodeToUpdate->prev = nullptr;
+                    nodeToUpdate->next = oldHead;
+                    oldHead->prev = nodeToUpdate;
+                    head_ = nodeToUpdate;
+                }
+            } 
+            else {
+                
+            // a new key would need room so we remove the oldest entry only if we are full
+            if (map_.size() == capacity_) {
+                Key keyToEvict = tail_->key;
+
+                erase(keyToEvict);
+
+
+                stats_.evictions += 1;
+            }
+            // save the tail's key then use erase to remove its node and count one eviction
+            // erase can be used because it reconnects the neighboring nodes, updates head and tail if needed, removes the map entry, and deletes the node
+
+            // connect the new node before the current head
+            Node* nodeToInsert = new Node{key, std::move(value), nullptr, nullptr};
+
+            if (head_ == nullptr) {
+                // the first node is both the head and the tail
+                head_ = nodeToInsert;
+                tail_ = nodeToInsert;
+            } else {
+                // connect the new node in front of the current head
+                Node* previousHead = head_;
+
+                nodeToInsert->next = previousHead;
+                previousHead->prev = nodeToInsert;
+
+                head_ = nodeToInsert;
+            }
+
+        // let the map find this node using its key
+        map_[key] = nodeToInsert;
+    }
     }
 
     // True if the key is cached. Does NOT change recency or stats.
     bool contains(const Key& key) const {
-        // TODO
+        // done
         // Clue: this function is const, so map_[key] does not even compile
         // ("discards qualifiers"). Use map_.find(key) != map_.end() or
         // map_.count(key).
-        (void)key;
-        return false;
+
+        std::size_t matchingEntries = map_.count(key);
+
+        // each key can appear only once
+        // so zero would mean it is missing
+        if (matchingEntries == 0) {
+            return false;
+        } else {
+            return true;
+        }
     }
 
     // Removes the key if present (not an eviction). Returns whether it was.
     bool erase(const Key& key) {
-        // TODO
-        (void)key;
-        return false;
+        // done
+        auto mapEntryForKey = map_.find(key);
+        bool keyExistsInCache = mapEntryForKey != map_.end();
+
+        if (keyExistsInCache) {
+
+            Node* nodeToRemove = mapEntryForKey->second;
+
+            // connect the prev node to the next one or update the head
+            if (nodeToRemove->prev != nullptr) {
+                nodeToRemove->prev->next = nodeToRemove->next;
+            } 
+            else {
+                head_ = nodeToRemove->next;
+            }
+
+
+
+            // connect the next node back to the previous one or update the tail
+
+            if (nodeToRemove->next != nullptr) {
+                nodeToRemove->next->prev = nodeToRemove->prev;
+            } 
+            else {
+                tail_ = nodeToRemove->prev;
+            }
+
+            // remove the map entry before freeing its node
+            map_.erase(mapEntryForKey);
+            delete nodeToRemove;
+
+            return true;
+        } 
+        else {
+            return false;
+        }
     }
 
     // Removes every entry. Stats are kept.
     void clear() {
-        // TODO: delete every node, empty the map, reset head_/tail_.
+        // done: delete every node, empty the map, reset head_/tail_.
         // Clue: save n->next in a local BEFORE  delete n;  a loop like
         //   for (Node* n = head_; n; n = n->next) delete n;
         // reads n->next from freed memory.
+
+        Node* currentNode = head_;
+        // start at the head pointer then save the next node before deleting the current one
+        while (currentNode != nullptr) {
+            Node* nextNode = currentNode->next;
+            delete currentNode;
+            currentNode = nextNode;
+        }
+
+        // after the loop ends remove map entries and reset the empty list
+        map_.clear();
+        head_ = nullptr;
+        tail_ = nullptr;
     }
 
     std::size_t size() const noexcept { return map_.size(); }

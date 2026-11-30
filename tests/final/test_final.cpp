@@ -406,5 +406,360 @@ TEST(heap_empty) {
     CHECK_THROWS(heap.pop(), std::out_of_range);
 }
 
+TEST(lru_zero_capacity) {
+    LruCache<int, int> cache(0);
+
+    // try storing an entry in a cache but when we don't have room
+
+    cache.put(7, 25);
+
+
+
+    CHECK_EQ(cache.size(), std::size_t{0});
+    bool keyWasStored = cache.contains(1);
+    CHECK(keyWasStored == false);
+    // key should not be stored when there is not room for it
+
+
+    // try retrieving the entry that could not be stored
+    const int* returnedValue = cache.get(1);
+    CHECK(returnedValue == nullptr);
+
+    auto cacheStats = cache.stats();
+
+
+
+    CHECK_EQ(cacheStats.misses, std::size_t{1});
+
+    CHECK_EQ(cacheStats.hits, std::size_t{0});
+
+    CHECK_EQ(cacheStats.evictions, std::size_t{0});
+
+}
+
+TEST(lru_one_capacity) {
+    LruCache<int, int> cache(1);
+
+    cache.put(7, 25);
+    cache.put(9, 40);
+    // we put 2 entries but the cache can only fit 1
+
+    // the second entry should replace the first because only one fits
+    bool firstKeyIsStored = cache.contains(7);
+    bool secondKeyIsStored = cache.contains(9);
+
+    CHECK(firstKeyIsStored == false);
+    CHECK(secondKeyIsStored == true);
+    // check that the second key is the only one that ended up being stored
+
+
+    CHECK_EQ(cache.size(), std::size_t{1});
+    // check that the size is 1
+
+    const int* storedValue = cache.get(9);
+    REQUIRE(storedValue != nullptr);
+    // make sure the entry was found
+    CHECK_EQ(*storedValue, 40);
+
+    auto cacheStats = cache.stats();
+    CHECK_EQ(cacheStats.evictions, std::size_t{1});
+    // check the eviction count is 1
+}
+
+
+
+
+TEST(lru_update) {
+    LruCache<int, int> cache(2);
+
+    // fill the cache
+    cache.put(7, 25);
+    cache.put(9, 40);
+    // 7 is older in this cache than 9
+
+
+
+    // replace key 7's value and make it most recent entry
+    cache.put(7, 60);
+
+    // updating should keep both entries without counting any lookup or eviction
+
+    CHECK_EQ(cache.size(), std::size_t{2});
+
+    auto cacheStats = cache.stats();
+
+    CHECK_EQ(cacheStats.hits, std::size_t{0});
+    CHECK_EQ(cacheStats.misses, std::size_t{0});
+    CHECK_EQ(cacheStats.evictions, std::size_t{0});
+
+
+    // adding a third key needs room so key 9 should leave because key 7 was updated
+    cache.put(11, 80);
+
+    CHECK(cache.contains(7));
+    CHECK(cache.contains(9) == false);
+    CHECK(cache.contains(11));
+
+
+    // check the value last because get would also make key 7 recently used
+
+    const int* updatedValue = cache.get(7);
+
+    REQUIRE(updatedValue != nullptr);
+    CHECK_EQ(*updatedValue, 60);
+}
+
+TEST(lru_erase_head) {
+
+    LruCache<int, int> cache(3);
+
+    cache.put(7, 25);
+    cache.put(9, 40);
+    cache.put(11, 60);
+    // 3 entries in the cache
+    // the last entry added is the head, so the order is 11, 9, 7
+
+    bool entryWasRemoved = cache.erase(11);
+
+    CHECK(entryWasRemoved);
+    // check that the entry was able to be removed
+    CHECK(cache.contains(11) == false);
+    CHECK_EQ(cache.size(), std::size_t{2});
+
+    // removing the head should leave the other entries in the same order
+
+    std::vector<int> expectedOrder;
+    expectedOrder.push_back(9);
+    expectedOrder.push_back(7);
+
+    CHECK_EQ(cache.keys_mru_to_lru(), expectedOrder);
+
+    auto cacheStats = cache.stats();
+    CHECK_EQ(cacheStats.evictions, std::size_t{0});
+}
+
+
+
+
+TEST(lru_erase_middle) {
+    LruCache<int, int> cache(3);
+
+    // each new entry goes to the front
+    // so we have order 11, 9, 7
+    cache.put(7, 25);
+    cache.put(9, 40);
+    cache.put(11, 60);
+
+    // remove key 9
+    bool entryWasRemoved = cache.erase(9);
+
+    // confirm the removal succeeded and two remain
+    CHECK(entryWasRemoved);
+    CHECK(cache.contains(9) == false);
+    CHECK_EQ(cache.size(), std::size_t{2});
+
+    // also removing 9 should connect 11 directly to 7 without changing their order
+    std::vector<int> expectedOrder;
+    expectedOrder.push_back(11);
+    expectedOrder.push_back(7);
+
+
+    CHECK_EQ(cache.keys_mru_to_lru(), expectedOrder);
+
+
+
+    // choosing to erase an entry should not count as an eviction
+    auto cacheStats = cache.stats();
+    CHECK_EQ(cacheStats.evictions, std::size_t{0});
+}
+
+TEST(lru_erase_tail) {
+    LruCache<int, int> cache(3);
+
+    // each new entry goes to the front
+    // order is 11, 9, 7
+
+    cache.put(7, 25);
+    cache.put(9, 40);
+    cache.put(11, 60);
+
+    // key 7 is the tail
+
+    bool entryWasRemoved = cache.erase(7);
+
+
+
+    // confirm the removal succeeded and only two entries remain
+
+    CHECK(entryWasRemoved);
+    CHECK(cache.contains(7) == false);
+    CHECK_EQ(cache.size(), std::size_t{2});
+
+
+    // key 9 should become the tail
+    // we would expect the order to be 11, 9
+    std::vector<int> expectedOrder;
+    expectedOrder.push_back(11);
+
+    expectedOrder.push_back(9);
+
+    CHECK_EQ(cache.keys_mru_to_lru(), expectedOrder);
+
+
+
+    // choosing to erase an entry should not count as an eviction
+    auto cacheStats = cache.stats();
+    CHECK_EQ(cacheStats.evictions, std::size_t{0});
+}
+
+
+TEST(lru_stats) {
+
+    LruCache<int, int> cache(2);
+
+    cache.put(7, 25);
+    cache.put(9, 40);
+    // we have a cache with 9, 7
+
+    // finding key 7 should count one hit and move it to the front
+    const int* foundValue = cache.get(7);
+    REQUIRE(foundValue != nullptr);
+    // verify this
+
+
+
+    auto cacheStats = cache.stats();
+
+    CHECK_EQ(cacheStats.hits, std::size_t{1});
+
+
+    // looking for a missing key should count one miss
+    const int* missingValue = cache.get(20);
+    CHECK(missingValue == nullptr);
+
+
+
+    cacheStats = cache.stats();
+    CHECK_EQ(cacheStats.misses, std::size_t{1});
+
+    // the cache is full, so adding key 11 should evict key 9
+
+    cache.put(11, 60);
+
+    cacheStats = cache.stats();
+    CHECK_EQ(cacheStats.evictions, std::size_t{1});
+
+
+    // save the counters and order before checking the older entry
+
+    auto statsBeforeContains = cache.stats();
+
+    std::vector<int> orderBeforeContains = cache.keys_mru_to_lru();
+
+
+
+    bool keyWasFound = cache.contains(7);
+    CHECK(keyWasFound == true);
+
+
+    // contains should not count as a lookup or move key 7 to the front
+    auto statsAfterContains = cache.stats();
+    std::vector<int> orderAfterContains = cache.keys_mru_to_lru();
+
+    CHECK_EQ(statsAfterContains.hits, statsBeforeContains.hits);
+    CHECK_EQ(statsAfterContains.misses, statsBeforeContains.misses);
+    CHECK_EQ(statsAfterContains.evictions, statsBeforeContains.evictions);
+    CHECK_EQ(orderAfterContains, orderBeforeContains);
+}
+
+
+
+TEST(lru_clear) {
+    LruCache<int, int> cache(2);
+    // fill the cache with 9, 7 so the next new key will need  eviction
+    cache.put(7, 25);
+    cache.put(9, 40);
+    // finding key 7 creates one hit and makes it the most recently used
+    const int* foundValue = cache.get(7);
+    REQUIRE(foundValue != nullptr);
+
+
+
+    // looking for a key that was never stored creates one miss
+    const int* missingValue = cache.get(20);
+    CHECK(missingValue == nullptr);
+
+    // key 9 is now the oldest, so adding key 11 creates one eviction
+
+    cache.put(11, 60);
+
+
+
+    // save and verify the counters so we can compare them after clearing
+    auto statsBeforeClear = cache.stats();
+
+
+    CHECK_EQ(statsBeforeClear.hits, std::size_t{1});
+    CHECK_EQ(statsBeforeClear.misses, std::size_t{1});
+    CHECK_EQ(statsBeforeClear.evictions, std::size_t{1});
+
+
+
+    cache.clear();
+
+
+
+    // clearing should remove every entry from both the map and list
+    CHECK_EQ(cache.size(), std::size_t{0});
+
+    std::vector<int> remainingKeys = cache.keys_mru_to_lru();
+    CHECK_EQ(remainingKeys.size(), std::size_t{0});
+
+    CHECK(cache.contains(7) == false);
+    CHECK(cache.contains(9) == false);
+    CHECK(cache.contains(11) == false);
+    // cache should be empty
+
+
+    // clearing removes entries but should preserve the counters
+
+    auto statsAfterClear = cache.stats();
+
+    CHECK_EQ(statsAfterClear.hits, statsBeforeClear.hits);
+    CHECK_EQ(statsAfterClear.misses, statsBeforeClear.misses);
+    CHECK_EQ(statsAfterClear.evictions, statsBeforeClear.evictions);
+
+
+
+    // the cache is empty
+    // trying to erase a missing key should return false
+    bool entryWasRemoved = cache.erase(20);
+    CHECK(entryWasRemoved == false);
+
+
+    // clearing an already empty cache should also be safe
+    cache.clear();
+
+    CHECK_EQ(cache.size(), std::size_t{0});
+    auto statsAfterSecondClear = cache.stats();
+
+    CHECK_EQ(statsAfterSecondClear.hits, statsBeforeClear.hits);
+    CHECK_EQ(statsAfterSecondClear.misses, statsBeforeClear.misses);
+    CHECK_EQ(statsAfterSecondClear.evictions, statsBeforeClear.evictions);
+
+    // add a new entry to check that clearing did not leave broken list pointers
+    cache.put(15, 80);
+
+    CHECK_EQ(cache.size(), std::size_t{1});
+
+    // retrieving the new value confirms the cache can be used again
+    const int* newValue = cache.get(15);
+    REQUIRE(newValue != nullptr);
+    CHECK_EQ(*newValue, 80);
+}
+
+
+
+
 
 int main(int argc, char** argv) { return mt::run_all(argc, argv); }
