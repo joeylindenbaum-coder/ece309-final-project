@@ -44,6 +44,14 @@
 #include <utility>
 #include <vector>
 
+#include <algorithm>
+#include <chrono>
+#include <functional>
+#include <iostream>
+#include <random>
+#include <cstdlib>
+
+
 // =========================================================================
 // Memory — 4 examples
 // =========================================================================
@@ -192,5 +200,211 @@ TEST(index_ranking_and_ties) {
 // =========================================================================
 // Your tests (at least 12 more). Spec §8 lists what they must cover.
 // =========================================================================
+
+
+TEST(heap_pop_chooses_right_child_correctly) {
+    MinHeap<int> heap;
+    heap.push(1);
+    heap.push(8);
+    heap.push(3);
+    heap.push(10);
+
+
+    // after removing 1 this checks that the right child 3 should move above the replacement 10
+    CHECK_EQ(heap.pop(), 1);
+    CHECK_EQ(heap.top(), 3);
+
+
+    CHECK_EQ(heap.pop(), 3);
+    CHECK_EQ(heap.pop(), 8);
+    CHECK_EQ(heap.pop(), 10);
+    CHECK(heap.empty());
+}
+
+TEST(heap_top_k_limits_and_extra) {
+
+    std::vector<int> inputValues;
+
+
+    inputValues.push_back(4);
+    inputValues.push_back(12);
+    inputValues.push_back(7);
+    inputValues.push_back(2);
+    inputValues.push_back(9);
+    inputValues.push_back(5);
+
+
+
+    std::vector<int> expectedValues;
+
+    expectedValues.push_back(12);
+    expectedValues.push_back(9);
+    expectedValues.push_back(7);
+    expectedValues.push_back(5);
+    expectedValues.push_back(4);
+    expectedValues.push_back(2);
+
+
+
+
+    std::vector<int> actualValues = top_k(inputValues, 0);
+    CHECK_EQ(actualValues.size(), std::size_t{0});
+
+    // verify that asking for 0 items returns an empty vector
+
+    // asking for all 6 items should return in the order of the largest first
+
+    actualValues = top_k(inputValues, 6);
+    CHECK_EQ(actualValues, expectedValues);
+
+
+
+
+    // asking for 10 items should return the 6 items that can be selected
+
+
+    actualValues = top_k(inputValues, 10);
+    CHECK_EQ(actualValues, expectedValues);
+
+
+
+
+    // empty input should give an empty result as well
+    std::vector<int> emptyInput;
+    actualValues = top_k(emptyInput, 3);
+    CHECK_EQ(actualValues.size(), std::size_t{0});
+}
+
+
+
+
+
+
+
+TEST(heap_custom_comparator) {
+    MinHeap<int, std::greater<int>> heap;
+    // using greater comparison rule
+
+    heap.push(4);
+    heap.push(9);
+    heap.push(2);
+    heap.push(7);
+
+
+
+    int previousValue = heap.pop();
+    CHECK_EQ(previousValue, 9);
+
+    // we check that every remaining value should not be greater than the one before it
+
+    while (!heap.empty()) {
+        int currentValue = heap.pop();
+        CHECK(currentValue <= previousValue);
+        previousValue = currentValue;
+    }
+
+
+    std::vector<int> inputValues;
+
+    inputValues.push_back(4);
+    inputValues.push_back(9);
+    inputValues.push_back(2);
+    inputValues.push_back(7);
+
+    std::vector<int> selectedValues = top_k(inputValues, 2, std::greater<int>());
+
+    REQUIRE(selectedValues.size() == 2);
+
+    // reversed comparator should select 2 smallest vals
+
+    CHECK_EQ(selectedValues[0], 2);
+    CHECK_EQ(selectedValues[1], 4);
+
+
+
+    // these results should also go in the opposite direction from the heap pops
+
+    for (std::size_t index = 1; index < selectedValues.size(); index++) {
+        CHECK(selectedValues[index - 1] <= selectedValues[index]);
+    }
+}
+
+
+TEST(heap_random_and_timing) {
+    std::vector<int> inputValues;
+
+    // srand sets the seed so rand repeats its sequence on the same system
+    std::srand(309);
+
+
+
+    for (int count = 0; count < 100000; count++) {
+        int randomValue = std::rand();
+        inputValues.push_back(randomValue);
+    }
+
+
+
+
+    std::vector<int> sortedValues = inputValues;
+
+    // record the time before and after each operation
+    // then we can just subtract and convert the duration to ms
+    auto topKStart = std::chrono::steady_clock::now();
+
+    std::vector<int> selectedValues = top_k(inputValues, 10);
+
+    auto topKEnd = std::chrono::steady_clock::now();
+
+    // subtract the start time from the end time
+    auto topKElapsed = topKEnd - topKStart;
+
+    // convert that duration to ms
+    std::chrono::duration<double, std::milli> topKInMilliseconds = topKElapsed;
+
+    // get the number so we can print it
+    double topKMilliseconds = topKInMilliseconds.count();
+
+
+
+
+
+    auto sortStart = std::chrono::steady_clock::now();
+
+    std::sort(sortedValues.begin(), sortedValues.end(), std::greater<int>());
+    auto sortEnd = std::chrono::steady_clock::now();
+
+
+    // subtract the start time from the end time
+    auto sortElapsed = sortEnd - sortStart;
+    // convert that duration to ms
+    std::chrono::duration<double, std::milli> sortInMilliseconds = sortElapsed;
+    // get the number so we can print it
+    double sortMilliseconds = sortInMilliseconds.count();
+
+
+
+    // check that our 10 results match the 10 largest values from sorting
+    REQUIRE(selectedValues.size() == 10);
+
+    for (int index = 0; index < 10; index++) {
+        CHECK_EQ(selectedValues[index], sortedValues[index]);
+    }
+
+    std::cout << "top_k time: " << topKMilliseconds << " milliseconds\n";
+    std::cout << "sort time: " << sortMilliseconds << " milliseconds\n";
+}
+
+
+TEST(heap_empty) {
+    MinHeap<int> heap;
+
+    // neither operation can return val from empty heap
+
+
+    CHECK_THROWS(heap.top(), std::out_of_range);
+    CHECK_THROWS(heap.pop(), std::out_of_range);
+}
+
 
 int main(int argc, char** argv) { return mt::run_all(argc, argv); }
