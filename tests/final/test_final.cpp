@@ -761,5 +761,427 @@ TEST(lru_clear) {
 
 
 
+TEST(bst_remove_leaf) {
+    MemoryIndex tree;
+
+    // insert 20 first so it becomes the root
+    MemoryRecord rootRecord;
+    rootRecord.id = 20;
+    tree.insert(rootRecord);
+
+
+
+
+    MemoryRecord leftRecord;
+    leftRecord.id = 10;
+    tree.insert(leftRecord);
+
+
+    MemoryRecord rightRecord;
+    rightRecord.id = 30;
+    tree.insert(rightRecord);
+
+    REQUIRE(tree.size() == 3);
+
+
+    // remove 10
+    bool recordWasRemoved = tree.remove(10);
+    CHECK(recordWasRemoved == true);
+
+    // only 20 and 30 should remain
+    CHECK(tree.find(10) == nullptr);
+    CHECK(tree.find(20) != nullptr);
+    CHECK(tree.find(30) != nullptr);
+    CHECK_EQ(tree.size(), std::size_t{2});
+}
+
+
+
+
+
+TEST(bst_remove_one_child) {
+
+    MemoryIndex tree;
+
+    // insert 20 first so it becomes the root
+
+    MemoryRecord rootRecord;
+    rootRecord.id = 20;
+    tree.insert(rootRecord);
+
+
+
+    MemoryRecord leftRecord;
+    leftRecord.id = 10;
+    tree.insert(leftRecord);
+
+
+    MemoryRecord rightRecord;
+    rightRecord.id = 30;
+    tree.insert(rightRecord);
+
+
+
+    // 25 becomes the left child of 30
+
+    MemoryRecord childRecord;
+    childRecord.id = 25;
+    tree.insert(childRecord);
+
+    REQUIRE(tree.size() == 4);
+
+    // remove 30 so its only child, 25, takes its place
+
+    bool recordWasRemoved = tree.remove(30);
+    CHECK(recordWasRemoved == true);
+
+    // the other three records should still be reachable
+
+    CHECK(tree.find(30) == nullptr);
+    CHECK(tree.find(10) != nullptr);
+    CHECK(tree.find(20) != nullptr);
+    CHECK(tree.find(25) != nullptr);
+
+    CHECK_EQ(tree.size(), std::size_t{3});
+
+}
+
+
+
+
+TEST(bst_remove_root) {
+    MemoryIndex tree;
+
+
+
+    MemoryRecord rootRecord;
+    rootRecord.id = 20;
+    tree.insert(rootRecord);
+
+    MemoryRecord childRecord;
+    childRecord.id = 10;
+    tree.insert(childRecord);
+
+    REQUIRE(tree.size() == 2);
+
+
+    // removing the root should make its only child the new root
+    bool recordWasRemoved = tree.remove(20);
+    CHECK(recordWasRemoved == true);
+
+
+    CHECK(tree.find(20) == nullptr);
+    CHECK(tree.find(10) != nullptr);
+    CHECK_EQ(tree.size(), std::size_t{1});
+    CHECK_EQ(tree.height(), std::size_t{1});
+
+    // removing the last node should leave an empty tree
+    recordWasRemoved = tree.remove(10);
+    CHECK(recordWasRemoved == true);
+
+    CHECK(tree.find(10) == nullptr);
+    CHECK_EQ(tree.size(), std::size_t{0});
+    CHECK_EQ(tree.height(), std::size_t{0});
+}
+
+
+
+TEST(bst_duplicate) {
+    MemoryIndex tree;
+
+    MemoryRecord originalRecord;
+    originalRecord.id = 20;
+    originalRecord.text = "original";
+
+    bool firstInsertWorked = tree.insert(originalRecord);
+    CHECK(firstInsertWorked == true);
+
+
+
+    // we add the same id with different text
+    MemoryRecord duplicateRecord;
+
+    duplicateRecord.id = 20;
+    duplicateRecord.text = "replacement";
+
+
+    bool secondInsertWorked = tree.insert(duplicateRecord);
+    CHECK(secondInsertWorked == false);
+
+
+    // rejecting the duplicate should keep the original record and size
+    CHECK_EQ(tree.size(), std::size_t{1});
+
+
+
+    const MemoryRecord* storedRecord = tree.find(20);
+    REQUIRE(storedRecord != nullptr);
+    CHECK_EQ(storedRecord->text, std::string("original"));
+}
+
+
+struct SaveRecordId {
+    // this points to the vector where we want to save the visited ids
+    std::vector<std::uint64_t>* visitedIds;
+
+    // each time the traversal calls this object, add the record's id to that vector
+    void operator()(const MemoryRecord& record) const {
+        visitedIds->push_back(record.id);
+    }
+};
+
+TEST(bst_order_and_height) {
+    MemoryIndex tree;
+
+
+
+    // insert the root 20 first
+    MemoryRecord rootRecord;
+    rootRecord.id = 20;
+    tree.insert(rootRecord);
+
+
+
+    MemoryRecord rightRecord;
+    rightRecord.id = 30;
+    tree.insert(rightRecord);
+
+
+    MemoryRecord leftRecord;
+    leftRecord.id = 10;
+    tree.insert(leftRecord);
+
+
+
+    REQUIRE(tree.size() == 3);
+
+
+    // the roots children make the second level
+    CHECK_EQ(tree.height(), std::size_t{2});
+
+
+    // this vector will hold the ids in traversal order
+
+    std::vector<std::uint64_t> actualOrder;
+
+
+
+    // create object that saves ids 
+    // also tell it which vector to use
+    SaveRecordId saveRecordId;
+    saveRecordId.visitedIds = &actualOrder;
+
+
+    // visit each record and let our object add its id to actualOrder
+    tree.for_each_in_order(saveRecordId);
+
+
+    // we inserted 20, 30, 10, but the traversal should give us 10, 20, 30
+    std::vector<std::uint64_t> expectedOrder;
+    expectedOrder.push_back(10);
+    expectedOrder.push_back(20);
+    expectedOrder.push_back(30);
+
+
+
+    // check that we got every id in the correct order
+    CHECK_EQ(actualOrder, expectedOrder);
+}
+
+
+
+
+
+TEST(bst_height_comparison) {
+
+    MemoryIndex orderedTree;
+    MemoryIndex shuffledTree;
+
+
+    // build the first tree by inserting ids from 1 through 1000 in order
+    for (std::uint64_t id = 1; id <= 1000; id++) {
+
+        MemoryRecord recordToInsert;
+        recordToInsert.id = id;
+
+
+        bool recordWasInserted = orderedTree.insert(recordToInsert);
+        REQUIRE(recordWasInserted == true);
+    }
+
+
+
+
+
+    // save the same ids in a vector 
+    // this way we can shuffle their insertion order
+    std::vector<std::uint64_t> shuffledIds;
+
+    for (std::uint64_t id = 1; id <= 1000; id++) {
+        shuffledIds.push_back(id);
+    }
+
+
+
+
+
+    // by using a seed the shuffle should be repeatable on the same implementation
+    std::mt19937 generator(309);
+    std::shuffle(shuffledIds.begin(), shuffledIds.end(), generator);
+
+
+    // build the second tree using shuffled ids
+    for (std::size_t index = 0; index < shuffledIds.size(); index++) {
+        MemoryRecord recordToInsert;
+        recordToInsert.id = shuffledIds[index];
+
+        bool recordWasInserted = shuffledTree.insert(recordToInsert);
+        REQUIRE(recordWasInserted == true);
+    }
+
+
+
+
+    CHECK_EQ(orderedTree.size(), std::size_t{1000});
+
+    CHECK_EQ(shuffledTree.size(), std::size_t{1000});
+
+
+    // collect the ids visited in each tree so we can check their contents
+
+    std::vector<std::uint64_t> orderedTreeIds;
+
+    SaveRecordId saveOrderedTreeIds;
+
+    saveOrderedTreeIds.visitedIds = &orderedTreeIds;
+
+
+    orderedTree.for_each_in_order(saveOrderedTreeIds);
+
+
+    std::vector<std::uint64_t> shuffledTreeIds;
+
+    SaveRecordId saveShuffledTreeIds;
+    saveShuffledTreeIds.visitedIds = &shuffledTreeIds;
+
+    shuffledTree.for_each_in_order(saveShuffledTreeIds);
+
+
+    // check the lengths before accessing vectors by index
+
+    REQUIRE(orderedTreeIds.size() == 1000);
+    REQUIRE(shuffledTreeIds.size() == 1000);
+
+
+    // both traversals give 1 through 1000
+    // insertion order should change the shape but not the records that are stored
+    for (std::size_t index = 0; index < orderedTreeIds.size(); index++) {
+        std::uint64_t expectedId = index + 1;
+
+        CHECK_EQ(orderedTreeIds[index], expectedId);
+        CHECK_EQ(shuffledTreeIds[index], expectedId);
+    }
+
+    std::size_t orderedHeight = orderedTree.height();
+    std::size_t shuffledHeight = shuffledTree.height();
+
+
+    // increasing ids should create a chain with one node per level
+    CHECK_EQ(orderedHeight, std::size_t{1000});
+
+
+    // print both of the measurements for our design log
+    std::cout << "height with ids inserted in order: " << orderedHeight << "\n";
+
+    std::cout << "height with ids inserted shuffled: " << shuffledHeight << "\n";
+}
+
+
+
+
+TEST(bst_clear) {
+    MemoryIndex tree;
+
+
+    MemoryRecord firstRecord;
+    firstRecord.id = 20;
+    firstRecord.text = "original memory";
+    tree.insert(firstRecord);
+
+
+    MemoryRecord secondRecord;
+    secondRecord.id = 10;
+    tree.insert(secondRecord);
+
+
+
+    MemoryRecord thirdRecord;
+    thirdRecord.id = 30;
+    tree.insert(thirdRecord);
+
+
+    REQUIRE(tree.size() == 3);
+
+
+    // clear the tree
+    // we also check that all the records are gone
+    tree.clear();
+
+
+    CHECK_EQ(tree.size(), std::size_t{0});
+
+    CHECK_EQ(tree.height(), std::size_t{0});
+
+
+
+
+    CHECK(tree.find(10) == nullptr);
+    CHECK(tree.find(20) == nullptr);
+    CHECK(tree.find(30) == nullptr);
+
+
+
+
+    // clearing an already empty tree should also be safe
+
+    tree.clear();
+
+    bool recordWasRemoved = tree.remove(20);
+    CHECK(recordWasRemoved == false);
+
+
+
+    CHECK_EQ(tree.size(), std::size_t{0});
+    CHECK_EQ(tree.height(), std::size_t{0});
+
+
+    // reuse an old id with new text to check that the old record is fully gone
+
+    MemoryRecord newRecord;
+    newRecord.id = 20;
+    newRecord.text = "replacement after clear";
+
+
+
+    bool recordWasInserted = tree.insert(newRecord);
+    CHECK(recordWasInserted == true);
+
+
+    CHECK_EQ(tree.size(), std::size_t{1});
+    CHECK_EQ(tree.height(), std::size_t{1});
+
+
+
+    // the reused id should now hold the new text
+
+    const MemoryRecord* storedRecord = tree.find(20);
+
+
+
+    REQUIRE(storedRecord != nullptr);
+    CHECK_EQ(storedRecord->text, std::string("replacement after clear"));
+    
+}
+
 
 int main(int argc, char** argv) { return mt::run_all(argc, argv); }
