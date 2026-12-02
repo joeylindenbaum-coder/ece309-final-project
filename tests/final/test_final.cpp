@@ -1180,8 +1180,412 @@ TEST(bst_clear) {
 
     REQUIRE(storedRecord != nullptr);
     CHECK_EQ(storedRecord->text, std::string("replacement after clear"));
-    
+
 }
+
+
+TEST(ctx_keeps_everything_when_it_fits) {
+    std::vector<ContextItem> messages;
+
+    // we add a user message, an assistant message, and a tool message and none are pinned because that is already false by default
+
+    ContextItem userMessage;
+    userMessage.role = Role::User;
+    userMessage.tokens = 35;
+    messages.push_back(userMessage);
+
+
+
+    ContextItem assistantMessage;
+    assistantMessage.role = Role::Assistant;
+    assistantMessage.tokens = 30;
+    messages.push_back(assistantMessage);
+
+
+    ContextItem toolMessage;
+    toolMessage.role = Role::Tool;
+    toolMessage.tokens = 20;
+    messages.push_back(toolMessage);
+
+
+
+
+    // these add up to 85 tokens so there should be room for all of them, also we use zero for keep_recent so nothing is protected for being recent
+
+    ContextPlan plan = select_context(messages, 100, 0);
+
+
+
+    // first make sure we got three indices back so we can check them
+    REQUIRE(plan.keep.size() == 3);
+
+
+
+    // since nothing needed to be dropped, the indices should still be 0, 1, 2
+
+    for (std::size_t index = 0; index < messages.size(); index++) {
+        CHECK_EQ(plan.keep[index], index);
+    }
+
+
+    // we kept all the messages so the total should still be 85
+    CHECK_EQ(plan.total_tokens, std::size_t{85});
+    CHECK(plan.over_budget == false);
+}
+
+
+TEST(ctx_keeps_protected_messages) {
+    // first we check that a system message stays even though 80 tokens will not fit in our budget of 50
+
+    std::vector<ContextItem> systemMessages;
+
+
+
+
+    ContextItem systemMessage;
+    systemMessage.role = Role::System;
+    systemMessage.tokens = 40;
+
+    systemMessages.push_back(systemMessage);
+
+
+
+
+    ContextItem ordinaryUserMessage;
+    ordinaryUserMessage.role = Role::User;
+    ordinaryUserMessage.tokens = 40;
+    systemMessages.push_back(ordinaryUserMessage);
+
+
+    // neither is protected for being recent so the system message should stay because of its role
+    ContextPlan systemPlan = select_context(systemMessages, 50, 0);
+
+
+
+    // the system message is at index zero and the user message should be gone
+    std::vector<std::size_t> expectedSystemIndices;
+    expectedSystemIndices.push_back(0);
+
+
+
+
+    bool systemProtectionPassed =
+        systemPlan.keep == expectedSystemIndices &&
+        systemPlan.total_tokens == 40 &&
+        systemPlan.over_budget == false;
+
+
+    CHECK(systemProtectionPassed);
+
+
+
+    // now we check a pinned tool message because a tool would normally be dropped first
+
+    std::vector<ContextItem> pinnedMessages;
+
+
+
+    ContextItem pinnedToolMessage;
+    pinnedToolMessage.role = Role::Tool;
+    pinnedToolMessage.tokens = 30;
+    pinnedToolMessage.pinned = true;
+    pinnedMessages.push_back(pinnedToolMessage);
+
+
+    ContextItem ordinaryAssistantMessage;
+    ordinaryAssistantMessage.role = Role::Assistant;
+
+    ordinaryAssistantMessage.tokens = 40;
+    pinnedMessages.push_back(ordinaryAssistantMessage);
+
+
+
+
+    // 70 tokens will not fit in 40 so the assistant message has to go because the tool message is pinned
+    ContextPlan pinnedPlan = select_context(pinnedMessages, 40, 0);
+
+
+    std::vector<std::size_t> expectedPinnedIndices;
+    expectedPinnedIndices.push_back(0);
+
+
+
+    // only the pinned message should be left and it uses 30 tokens
+    bool pinnedProtectionPassed =
+        pinnedPlan.keep == expectedPinnedIndices &&
+        pinnedPlan.total_tokens == 30 &&
+        pinnedPlan.over_budget == false;
+
+
+    CHECK(pinnedProtectionPassed);
+
+
+
+    // last we check recent protection with a user message first and a tool message second
+    std::vector<ContextItem> recentMessages;
+
+
+    ContextItem olderUserMessage;
+    olderUserMessage.role = Role::User;
+    olderUserMessage.tokens = 35;
+    recentMessages.push_back(olderUserMessage);
+
+
+
+
+    ContextItem recentToolMessage;
+    recentToolMessage.role = Role::Tool;
+    recentToolMessage.tokens = 25;
+    recentMessages.push_back(recentToolMessage);
+
+
+
+    // keep_recent is one so the last message must stay and the older user message should go
+
+    ContextPlan recentPlan = select_context(recentMessages, 30, 1);
+
+
+    // the tool message is at index one because we added it second
+    std::vector<std::size_t> expectedRecentIndices;
+    expectedRecentIndices.push_back(1);
+
+
+
+    bool recentProtectionPassed =
+        recentPlan.keep == expectedRecentIndices &&
+        recentPlan.total_tokens == 25 &&
+        recentPlan.over_budget == false;
+
+
+    CHECK(recentProtectionPassed);
+
+
+
+
+    // we checked each case separately and now we check that all three results were true together
+
+    bool allProtectionChecksPassed =
+        systemProtectionPassed &&
+        pinnedProtectionPassed &&
+        recentProtectionPassed;
+
+
+    CHECK(allProtectionChecksPassed);
+}
+
+
+
+
+TEST(ctx_drops_messages_in_correct_order) {
+    // first check that a tool message goes before an assistant or user message
+
+    std::vector<ContextItem> toolMessages;
+
+
+
+    ContextItem userMessage;
+
+    userMessage.role = Role::User;
+    userMessage.tokens = 20;
+
+    toolMessages.push_back(userMessage);
+
+
+
+    ContextItem assistantMessage;
+    assistantMessage.role = Role::Assistant;
+    assistantMessage.tokens = 20;
+    toolMessages.push_back(assistantMessage);
+
+
+    ContextItem toolMessage;
+    toolMessage.role = Role::Tool;
+    toolMessage.tokens = 20;
+    toolMessages.push_back(toolMessage);
+
+
+
+
+
+    // there are 60 tokens so dropping the tool message should leave exactly 40
+
+    ContextPlan toolPlan = select_context(toolMessages, 40, 0);
+
+
+    std::vector<std::size_t> expectedAfterToolDrop;
+
+    expectedAfterToolDrop.push_back(0);
+    expectedAfterToolDrop.push_back(1);
+
+
+
+    CHECK_EQ(toolPlan.keep, expectedAfterToolDrop);
+    CHECK_EQ(toolPlan.total_tokens, std::size_t{40});
+    CHECK(toolPlan.over_budget == false);
+
+
+
+    // now check that an assistant message goes before a user message
+
+    std::vector<ContextItem> assistantMessages;
+
+    assistantMessages.push_back(userMessage);
+    assistantMessages.push_back(assistantMessage);
+
+
+
+    // both use 20 tokens so only the user message should stay
+
+    
+    ContextPlan assistantPlan = select_context(assistantMessages, 20, 0);
+
+    std::vector<std::size_t> expectedAfterAssistantDrop;
+
+    expectedAfterAssistantDrop.push_back(0);
+
+
+
+    CHECK_EQ(assistantPlan.keep, expectedAfterAssistantDrop);
+    CHECK_EQ(assistantPlan.total_tokens, std::size_t{20});
+    CHECK(assistantPlan.over_budget == false);
+
+
+
+    // last check that the older message goes first when their roles are the same
+
+    std::vector<ContextItem> sameRoleMessages;
+
+
+
+    sameRoleMessages.push_back(toolMessage);
+    sameRoleMessages.push_back(toolMessage);
+
+
+
+    // the first tool message is older so only the one at index 1 should stay
+    ContextPlan oldestPlan = select_context(sameRoleMessages, 20, 0);
+
+
+
+    std::vector<std::size_t> expectedAfterOldestDrop;
+
+    expectedAfterOldestDrop.push_back(1);
+
+
+    CHECK_EQ(oldestPlan.keep, expectedAfterOldestDrop);
+    CHECK_EQ(oldestPlan.total_tokens, std::size_t{20});
+    CHECK(oldestPlan.over_budget == false);
+
+}
+
+
+
+TEST(ctx_reports_when_protected_messages_exceed_budget) {
+
+    std::vector<ContextItem> messages;
+
+    ContextItem systemMessage;
+    systemMessage.role = Role::System;
+    systemMessage.tokens = 75;
+    messages.push_back(systemMessage);
+
+
+    ContextItem toolMessage;
+    toolMessage.role = Role::Tool;
+    toolMessage.tokens = 45;
+    toolMessage.pinned = true;
+    messages.push_back(toolMessage);
+
+
+    // both messages are protected so all 120 tokens must stay even though the budget is 100
+
+    ContextPlan protectedPlan = select_context(messages, 100, 0);
+
+
+
+    std::vector<std::size_t> expectedProtectedIndices;
+
+    expectedProtectedIndices.push_back(0);
+
+    expectedProtectedIndices.push_back(1);
+
+
+
+
+    bool protectedCasePassed =
+        protectedPlan.keep == expectedProtectedIndices && protectedPlan.total_tokens == 120 && protectedPlan.over_budget == true;
+    CHECK(protectedCasePassed);
+
+
+    // now remove the tool message's protection in the actual list we pass to the function
+
+    messages[1].pinned = false;
+
+
+    ContextPlan unprotectedPlan = select_context(messages, 100, 0);
+
+
+    // the tool message can now be dropped so only the system message should remain
+
+    std::vector<std::size_t> expectedUnprotectedIndices;
+    expectedUnprotectedIndices.push_back(0);
+
+
+
+    bool unprotectedCasePassed = unprotectedPlan.keep == expectedUnprotectedIndices && unprotectedPlan.total_tokens == 75 && unprotectedPlan.over_budget == false;
+
+    CHECK(unprotectedCasePassed);
+
+    // one plan should keep the tool message and the other should drop it
+
+    bool bothCasesPassed = protectedCasePassed && unprotectedCasePassed;
+
+    CHECK(bothCasesPassed);
+}
+
+
+
+TEST(ctx_keeps_all_when_recent_count_is_too_large) {
+    std::vector<ContextItem> messages;
+
+
+    ContextItem userMessage;
+    userMessage.role = Role::User;
+    userMessage.tokens = 35;
+    messages.push_back(userMessage);
+
+
+
+    ContextItem toolMessage;
+    toolMessage.role = Role::Tool;
+
+    toolMessage.tokens = 25;
+    messages.push_back(toolMessage);
+
+    // there are only two messages but we ask to keep five so neither should be dropped
+
+    ContextPlan plan = select_context(messages, 40, 5);
+
+
+
+    // make sure both indices are there before trying to read them
+
+    REQUIRE(plan.keep.size() == 2);
+
+
+
+    CHECK_EQ(plan.keep[0], std::size_t{0});
+    CHECK_EQ(plan.keep[1], std::size_t{1});
+
+
+    // both messages stayed so we still have 60 tokens which is more than our budget of 40
+    CHECK_EQ(plan.total_tokens, std::size_t{60});
+    CHECK(plan.over_budget == true);
+}
+
+
+
+
 
 
 int main(int argc, char** argv) { return mt::run_all(argc, argv); }
