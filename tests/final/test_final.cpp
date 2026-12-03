@@ -1584,6 +1584,462 @@ TEST(ctx_keeps_all_when_recent_count_is_too_large) {
 }
 
 
+TEST(pol_allowlist_checks_program_names) {
+
+    std::vector<std::string> allowedPrograms;
+
+    allowedPrograms.push_back("git");
+    allowedPrograms.push_back("ls");
+
+
+    AllowlistPolicy policy(allowedPrograms);
+
+    CommandRequest request;
+
+    // git is in the list so this request should be allowed
+
+    request.program = "git";
+    Decision result = policy.evaluate(request);
+
+
+
+    CHECK(result.kind == Decision::Kind::Allow);
+    CHECK_EQ(result.policy, std::string("allowlist"));
+    CHECK(result.reason.empty() == false);
+
+
+
+    // change the same request to a program we did not put in the list
+
+    request.program = "python3";
+    result = policy.evaluate(request);
+
+
+
+    CHECK(result.kind == Decision::Kind::Deny);
+    CHECK_EQ(result.policy, std::string("allowlist"));
+
+    CHECK(result.reason.empty() == false);
+
+
+
+    // this name contains git but is not an exact match so it should still be denied
+
+    request.program = "git-extra";
+    result = policy.evaluate(request);
+
+
+
+    CHECK(result.kind == Decision::Kind::Deny);
+    CHECK_EQ(result.policy, std::string("allowlist"));
+    CHECK(result.reason.empty() == false);
+
+}
+
+
+TEST(pol_patterns_checks_blocked_text) {
+
+    CommandRequest request;
+    request.program = "echo";
+    request.args.push_back("hello");
+
+
+
+    std::vector<std::string> blockedPatterns;
+    blockedPatterns.push_back("");
+    blockedPatterns.push_back("sudo");
+
+
+
+    // neither should block echo hello because sudo is missing and the empty pattern should be ignored
+    ArgumentPatternPolicy firstPolicy(blockedPatterns);
+    Decision firstResult = firstPolicy.evaluate(request);
+
+
+
+    CHECK(firstResult.kind == Decision::Kind::Allow);
+    CHECK_EQ(firstResult.policy, std::string("patterns"));
+    CHECK(firstResult.reason.empty() == false);
+
+
+
+
+    // add text that matches the program and argument together
+    blockedPatterns.push_back("echo hello");
+
+
+    ArgumentPatternPolicy secondPolicy(blockedPatterns);
+    Decision secondResult = secondPolicy.evaluate(request);
+
+
+
+    CHECK(secondResult.kind == Decision::Kind::Deny);
+    CHECK_EQ(secondResult.policy, std::string("patterns"));
+    CHECK(secondResult.reason.empty() == false);
+
+
+
+    // use a separate list so we know the argument itself is what causes this denial
+    std::vector<std::string> argumentPatterns;
+
+    argumentPatterns.push_back("hello");
+
+
+    ArgumentPatternPolicy thirdPolicy(argumentPatterns);
+    Decision thirdResult = thirdPolicy.evaluate(request);
+
+
+
+    CHECK(thirdResult.kind == Decision::Kind::Deny);
+    CHECK_EQ(thirdResult.policy, std::string("patterns"));
+    CHECK(thirdResult.reason.empty() == false);
+
+}
+
+
+
+TEST(pol_confirm_checks_different_lists) {
+
+    CommandRequest request;
+
+    request.program = "clang++";
+
+    std::vector<std::string> programNames;
+
+
+
+    // with nothing listed there should be no reason to ask
+
+    ConfirmPolicy emptyPolicy(programNames);
+    Decision emptyResult = emptyPolicy.evaluate(request);
+
+
+
+    CHECK(emptyResult.kind == Decision::Kind::Allow);
+    CHECK_EQ(emptyResult.policy, std::string("confirm"));
+
+    CHECK(emptyResult.reason.empty() == false);
+
+
+
+    programNames.push_back("node");
+
+    ConfirmPolicy unrelatedPolicy(programNames);
+    Decision unrelatedResult = unrelatedPolicy.evaluate(request);
+
+
+
+    // node is listed but our request is for clang++ so it should still allow
+
+    CHECK(unrelatedResult.kind == Decision::Kind::Allow);
+    CHECK_EQ(unrelatedResult.policy, std::string("confirm"));
+    CHECK(unrelatedResult.reason.empty() == false);
+
+
+
+
+    programNames.push_back("clang++");
+
+    ConfirmPolicy matchingPolicy(programNames);
+    Decision matchingResult = matchingPolicy.evaluate(request);
+
+
+    // the same request should now need confirmation because its name is listed
+
+    CHECK(matchingResult.kind == Decision::Kind::Ask);
+    CHECK_EQ(matchingResult.policy, std::string("confirm"));
+    CHECK(matchingResult.reason.empty() == false);
+
+}
+
+
+TEST(pol_rate_limit_tracks_allowed_requests) {
+
+    ManualClock clock;
+    RateLimitPolicy policy(1, 12.0, clock);
+
+
+
+    CommandRequest request;
+    request.program = "printf";
+
+
+    // no requests have happened so moving time forward should leave the queue empty
+
+    clock.advance(20);
+    CHECK_EQ(policy.tracked(), std::size_t{0});
+
+    // the first request should use the one available slot
+
+    Decision result = policy.evaluate(request);
+
+
+
+    CHECK(result.kind == Decision::Kind::Allow);
+    CHECK_EQ(result.policy, std::string("ratelimit"));
+
+    CHECK(result.reason.empty() == false);
+    CHECK_EQ(policy.tracked(), std::size_t{1});
+
+
+
+    // another request at the same time should be denied without adding a timestamp
+
+    result = policy.evaluate(request);
+
+    CHECK(result.kind == Decision::Kind::Deny);
+    CHECK_EQ(result.policy, std::string("ratelimit"));
+    CHECK(result.reason.empty() == false);
+    CHECK_EQ(policy.tracked(), std::size_t{1});
+
+
+
+    // after 11 seconds the first request still counts because our window is 12
+    clock.advance(11);
+
+    result = policy.evaluate(request);
+
+
+    CHECK(result.kind == Decision::Kind::Deny);
+    CHECK_EQ(result.policy, std::string("ratelimit"));
+    CHECK(result.reason.empty() == false);
+    CHECK_EQ(policy.tracked(), std::size_t{1});
+
+
+
+    // one more second makes the original request exactly 12 seconds old so the new one can go through
+    clock.advance(1);
+    result = policy.evaluate(request);
+
+
+
+    CHECK(result.kind == Decision::Kind::Allow);
+    CHECK_EQ(result.policy, std::string("ratelimit"));
+    CHECK(result.reason.empty() == false);
+    CHECK_EQ(policy.tracked(), std::size_t{1});
+
+
+
+    // now check a separate policy with no available slots
+    RateLimitPolicy zeroLimitPolicy(0, 12.0, clock);
+    Decision zeroLimitResult = zeroLimitPolicy.evaluate(request);
+
+
+
+    CHECK(zeroLimitResult.kind == Decision::Kind::Deny);
+    CHECK_EQ(zeroLimitResult.policy, std::string("ratelimit"));
+
+    CHECK(zeroLimitResult.reason.empty() == false);
+    CHECK_EQ(zeroLimitPolicy.tracked(), std::size_t{0});
+
+
+    // waiting should not let anything through when the limit itself is zero
+
+    clock.advance(12);
+    zeroLimitResult = zeroLimitPolicy.evaluate(request);
+
+
+
+    CHECK(zeroLimitResult.kind == Decision::Kind::Deny);
+    CHECK_EQ(zeroLimitResult.policy, std::string("ratelimit"));
+    CHECK(zeroLimitResult.reason.empty() == false);
+    CHECK_EQ(zeroLimitPolicy.tracked(), std::size_t{0});
+
+
+}
+
+
+
+
+TEST(pol_chain_allows_or_rejects_basic_cases) {
+
+    CommandRequest commandToCheck;
+    commandToCheck.program = "date";
+
+
+    PolicyChain approvingChain;
+
+
+    auto firstAllowRule = std::make_unique<FixedPolicy>(
+        Decision::Kind::Allow, "rule_one");
+
+
+
+    auto secondAllowRule = std::make_unique<FixedPolicy>(
+        Decision::Kind::Allow, "rule_two");
+
+
+    // these let us check how many times each rule ran after moving them into the chain
+
+    FixedPolicy* firstRuleToCheck = firstAllowRule.get();
+
+    FixedPolicy* secondRuleToCheck = secondAllowRule.get();
+
+
+
+    bool firstRuleWasAdded = approvingChain.add(std::move(firstAllowRule));
+    CHECK(firstRuleWasAdded);
+
+    CHECK_EQ(approvingChain.size(), std::size_t{1});
+
+
+
+
+    bool secondRuleWasAdded = approvingChain.add(std::move(secondAllowRule));
+    CHECK(secondRuleWasAdded);
+
+    CHECK_EQ(approvingChain.size(), std::size_t{2});
+
+
+
+    // neither rule objects to the command so the chain should allow it
+    Decision chainDecision = approvingChain.evaluate(commandToCheck);
+
+
+
+    bool decisionIsAllow = chainDecision.kind == Decision::Kind::Allow;
+
+    bool decisionNamesTheChain = chainDecision.policy == "chain";
+
+
+    bool decisionHasAReason = chainDecision.reason.empty() == false;
+
+
+    CHECK(decisionIsAllow);
+
+    CHECK(decisionNamesTheChain);
+
+    CHECK(decisionHasAReason);
+    CHECK_EQ(firstRuleToCheck->calls, 1);
+    
+    CHECK_EQ(secondRuleToCheck->calls, 1);
+
+
+    // run the same command through again and make sure both rules actually run again
+    chainDecision = approvingChain.evaluate(commandToCheck);
+
+    decisionIsAllow = chainDecision.kind == Decision::Kind::Allow;
+    
+    
+    decisionNamesTheChain = chainDecision.policy == "chain";
+    decisionHasAReason = chainDecision.reason.empty() == false;
+
+
+
+
+    CHECK(decisionIsAllow);
+    CHECK(decisionNamesTheChain);
+    CHECK(decisionHasAReason);
+    CHECK_EQ(firstRuleToCheck->calls, 2);
+    CHECK_EQ(secondRuleToCheck->calls, 2);
+
+
+
+
+    // a null pointer should not become an entry in this separate chain
+
+    PolicyChain chainForNullCheck;
+
+
+
+    bool nullRuleWasAdded = chainForNullCheck.add(nullptr);
+
+
+    CHECK(nullRuleWasAdded == false);
+
+    CHECK_EQ(chainForNullCheck.size(), std::size_t{0});
+
+
+
+
+    // a chain with no rules should deny because nothing is there to approve the command
+
+    PolicyChain chainWithNoRules;
+    Decision noRulesDecision = chainWithNoRules.evaluate(commandToCheck);
+
+
+
+    bool noRulesDecisionIsDeny = noRulesDecision.kind == Decision::Kind::Deny;
+
+    bool noRulesDecisionNamesTheChain = noRulesDecision.policy == "chain";
+
+    bool noRulesDecisionHasAReason = noRulesDecision.reason.empty() == false;
+
+    CHECK(noRulesDecisionIsDeny);
+
+    CHECK(noRulesDecisionNamesTheChain);
+    CHECK(noRulesDecisionHasAReason);
+    
+}
+
+
+TEST(pol_nested_chain_preserves_decisions) {
+
+    CommandRequest request;
+    request.program = "whoami";
+
+
+
+
+    PolicyChain outerDenyChain;
+    
+    auto innerDenyChain = std::make_unique<PolicyChain>();
+
+
+    // the inner chain allows first but then reaches a rule that denies
+    REQUIRE(innerDenyChain->add(std::make_unique<FixedPolicy>(
+        Decision::Kind::Allow, "initial_check")));
+
+
+    REQUIRE(innerDenyChain->add(std::make_unique<FixedPolicy>(
+
+        Decision::Kind::Deny, "blocked_action")));
+        
+    // the outer chain asks first but the denial inside the inner chain should override it
+
+    REQUIRE(outerDenyChain.add(std::make_unique<FixedPolicy>(
+        Decision::Kind::Ask, "approval_needed")));
+
+
+    REQUIRE(outerDenyChain.add(std::move(innerDenyChain)));
+
+    Decision deniedResult = outerDenyChain.evaluate(request);
+
+    // both chains should pass along the denying rule's decision without replacing its details
+    CHECK(deniedResult.kind == Decision::Kind::Deny);
+    CHECK_EQ(deniedResult.policy, std::string("blocked_action"));
+    CHECK_EQ(deniedResult.reason, std::string("fixed deny"));
+
+
+
+
+    // use separate chains to check that an ask also passes through unchanged
+    PolicyChain outerAskChain;
+    auto innerAskChain = std::make_unique<PolicyChain>();
+
+
+
+
+    REQUIRE(innerAskChain->add(std::make_unique<FixedPolicy>(
+        Decision::Kind::Ask, "review_needed")));
+
+
+    REQUIRE(outerAskChain.add(std::move(innerAskChain)));
+
+
+    Decision askResult = outerAskChain.evaluate(request);
+
+
+
+    // there is no denial here so the inner rule's ask should reach the outside
+    CHECK(askResult.kind == Decision::Kind::Ask);
+    CHECK_EQ(askResult.policy, std::string("review_needed"));
+
+    CHECK_EQ(askResult.reason, std::string("fixed ask"));
+}
+
+
+
 
 
 
