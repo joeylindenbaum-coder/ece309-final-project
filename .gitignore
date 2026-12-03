@@ -1,0 +1,7 @@
+# generated build files stay out of git and the submission
+/build/
+/build-*/
+/cmake-build-*/
+
+# local operating-system files
+.DS_Store

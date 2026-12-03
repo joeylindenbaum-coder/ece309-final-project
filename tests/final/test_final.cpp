@@ -2353,7 +2353,404 @@ TEST(graph_dependents_stays_correct_as_connections_are_added) {
     CHECK_EQ(dependentSkills[1], std::string("write-summary"));
     CHECK_EQ(dependentSkills[2], std::string("archive-output"));
 
+
+}
+
+
+
+TEST(index_updates_lists_when_documents_are_added) {
+    SkillIndex index;
+
+    // start with one document where json appears twice
+
+    index.add(0, "open json json");
+
+
+
+    const std::vector<std::size_t>* documentList = index.postings("json");
+
+
+    REQUIRE(documentList != nullptr);
+
+    REQUIRE(documentList->size() == 1);
+    CHECK_EQ((*documentList)[0], std::size_t{0});
+
+
+
+    documentList = index.postings("open");
+
+
+    REQUIRE(documentList != nullptr);
+    REQUIRE(documentList->size() == 1);
+    CHECK_EQ((*documentList)[0], std::size_t{0});
+
+
+
+    CHECK_EQ(index.word_count(), std::size_t{2});
+
+
+
+    // the next document shares json and adds settings as a new word
+
+    index.add(1, "json settings");
+
+
+
+    documentList = index.postings("json");
+
+
+    REQUIRE(documentList != nullptr);
+    REQUIRE(documentList->size() == 2);
+    CHECK_EQ((*documentList)[0], std::size_t{0});
+    CHECK_EQ((*documentList)[1], std::size_t{1});
+
+
+    // open was only in the first document so its list should stay the same
+
+    documentList = index.postings("open");
+
+
+    REQUIRE(documentList != nullptr);
+    REQUIRE(documentList->size() == 1);
+    CHECK_EQ((*documentList)[0], std::size_t{0});
+
+
+
+    documentList = index.postings("settings");
+
+
+    REQUIRE(documentList != nullptr);
+
+    REQUIRE(documentList->size() == 1);
+    CHECK_EQ((*documentList)[0], std::size_t{1});
+
+
+
+    CHECK_EQ(index.word_count(), std::size_t{3});
+
+
+
+
+    // this word was never added so there should be no list
+
+    documentList = index.postings("absent");
+    CHECK(documentList == nullptr);
+
+}
+
+
+
+TEST(index_checks_scores_then_tied_results) {
+    SkillIndex scoreIndex;
+
+
+    scoreIndex.add(0, "read");
+    scoreIndex.add(1, "read file");
+
+
+    scoreIndex.add(2, "read file contents");
+
+    // the document matching all three words should come before the ones matching two and one
+
+    std::vector<std::size_t> rankedDocuments = scoreIndex.search("read file contents", 3);
+
+
+    REQUIRE(rankedDocuments.size() == 3);
+
+
+    CHECK_EQ(rankedDocuments[0], std::size_t{2});
+
+    CHECK_EQ(rankedDocuments[1], std::size_t{1});
+    CHECK_EQ(rankedDocuments[2], std::size_t{0});
+
+
+
+
+    SkillIndex tieIndex;
+
+
+    tieIndex.add(0, "file contents");
     
+    tieIndex.add(1, "read file");
+
+
+
+    // both match two query words so document zero should come first because its id is smaller
+    std::vector<std::size_t> tiedDocuments = tieIndex.search("read file contents", 2);
+
+
+    REQUIRE(tiedDocuments.size() == 2);
+
+
+
+    CHECK_EQ(tiedDocuments[0], std::size_t{0});
+    CHECK_EQ(tiedDocuments[1], std::size_t{1});
+
+
+
+    // repeating read should not give document one extra points or change the order
+    tiedDocuments = tieIndex.search("read read read file contents", 2);
+
+
+
+    REQUIRE(tiedDocuments.size() == 2);
+
+
+    CHECK_EQ(tiedDocuments[0], std::size_t{0});
+
+    CHECK_EQ(tiedDocuments[1], std::size_t{1});
+    
+}
+
+
+
+TEST(index_returns_only_matches_and_handles_empty_searches) {
+    
+    SkillIndex index;
+
+    // start with nothing stored so searching for file should not find anything
+
+    std::vector<std::size_t> selectedDocuments = index.search("file", 10);
+
+
+    bool emptyIndexReturnedNothing = selectedDocuments.empty();
+
+    CHECK(emptyIndexReturnedNothing);
+
+
+
+
+    // now add two documents containing file and one that should not match
+
+    index.add(0, "read file");
+    index.add(1, "write file");
+    index.add(2, "calculate totals");
+
+
+    selectedDocuments = index.search("file", 10);
+
+
+    // asking for ten should only give us the two matches and their tied scores use id order
+
+
+    REQUIRE(selectedDocuments.size() == 2);
+
+
+    CHECK_EQ(selectedDocuments[0], std::size_t{0});
+    CHECK_EQ(selectedDocuments[1], std::size_t{1});
+
+
+
+    // keep the matching query but ask for zero results
+
+    selectedDocuments = index.search("file", 0);
+
+
+    bool zeroRequestedReturnedNothing = selectedDocuments.empty();
+
+    CHECK(zeroRequestedReturnedNothing);
+
+
+
+
+    // this word is not in any of the documents so there should be no results
+
+    selectedDocuments = index.search("calculator", 10);
+
+
+
+    bool missingWordReturnedNothing = selectedDocuments.empty();
+    CHECK(missingWordReturnedNothing);
+
+
+
+
+    // an empty query should also return nothing even though we have documents now
+    selectedDocuments = index.search("", 10);
+
+
+    bool emptyQueryReturnedNothing = selectedDocuments.empty();
+    CHECK(emptyQueryReturnedNothing);
+
+}
+
+
+
+
+TEST(index_search_matches_linear_search_and_prints_average_times) {
+
+
+
+    std::vector<std::size_t> documentCountsToTest;
+
+    documentCountsToTest.push_back(100);
+    documentCountsToTest.push_back(1000);
+    documentCountsToTest.push_back(5000);
+
+
+
+
+    std::vector<std::string> searchQueries;
+
+    searchQueries.push_back("file");
+    searchQueries.push_back("report totals");
+    searchQueries.push_back("read csv");
+    searchQueries.push_back("unknownword");
+    searchQueries.push_back("file file contents");
+
+
+
+
+    std::size_t searchesPerCollection = 50;
+
+
+    for (std::size_t collectionIndex = 0;
+         collectionIndex < documentCountsToTest.size();
+         collectionIndex++) {
+
+
+
+        std::size_t numberOfDocuments = documentCountsToTest[collectionIndex];
+
+        std::vector<std::string> documentTexts;
+
+
+
+        // make the documents first so both search methods use the same text
+
+        for (std::size_t documentId = 0;
+             documentId < numberOfDocuments;
+             documentId++) {
+
+
+            std::string documentText;
+
+
+            if (documentId % 3 == 0) {
+
+                documentText = "read file contents csv";
+            }
+            else if (documentId % 3 == 1) {
+
+                documentText = "write file report csv";
+            }
+
+            else {
+
+                documentText = "calculate totals report numbers";
+            }
+
+
+
+            documentText += " skill " + std::to_string(documentId);
+
+            documentTexts.push_back(documentText);
+
+
+        }
+
+        SkillIndex skillIndex;
+
+        // add all the documents to the index before we start timing anything
+
+        for (std::size_t documentId = 0;
+
+             documentId < documentTexts.size();
+             documentId++) {
+
+            skillIndex.add(documentId, documentTexts[documentId]);
+
+        }
+
+
+        double totalIndexedSearchMilliseconds = 0;
+
+        double totalLinearSearchMilliseconds = 0;
+
+
+
+        std::size_t currentQueryIndex = 0;
+
+
+        for (std::size_t searchCount = 0;
+             searchCount < searchesPerCollection;
+             searchCount++) {
+
+
+
+            std::string currentQuery = searchQueries[currentQueryIndex];
+
+
+            // time our index searching for this query
+
+            auto indexedSearchStartTime = std::chrono::steady_clock::now();
+
+
+            std::vector<std::size_t> indexedDocumentIds = skillIndex.search(currentQuery, 10);
+
+
+            auto indexedSearchEndTime = std::chrono::steady_clock::now();
+
+
+            // use the same query with the provided linear search
+
+            auto linearSearchStartTime = std::chrono::steady_clock::now();
+
+
+
+
+            std::vector<std::size_t> linearDocumentIds = linear_search(documentTexts, currentQuery, 10);
+
+
+            auto linearSearchEndTime = std::chrono::steady_clock::now();
+
+
+            // the returned ids and their order should match for every query
+
+            CHECK_EQ(indexedDocumentIds, linearDocumentIds);
+
+            auto indexedSearchElapsed = indexedSearchEndTime - indexedSearchStartTime;
+
+
+            std::chrono::duration<double, std::milli> indexedSearchDuration = indexedSearchElapsed;
+
+            totalIndexedSearchMilliseconds += indexedSearchDuration.count();
+
+
+            auto linearSearchElapsed = linearSearchEndTime - linearSearchStartTime;
+
+
+            std::chrono::duration<double, std::milli> linearSearchDuration = linearSearchElapsed;
+
+
+            totalLinearSearchMilliseconds += linearSearchDuration.count();
+
+
+
+            // move to the next query and go back to the first when we finish the list
+
+            currentQueryIndex += 1;
+
+            if (currentQueryIndex == searchQueries.size()) {
+
+                currentQueryIndex = 0;
+            }
+        }
+
+        // turn each total into the average time for one query
+
+        double averageIndexedSearchMilliseconds = totalIndexedSearchMilliseconds / searchesPerCollection;
+
+
+        double averageLinearSearchMilliseconds = totalLinearSearchMilliseconds / searchesPerCollection;
+
+
+        std::cout << "documents: " << numberOfDocuments << "\n";
+
+        std::cout << "indexed search average: " << averageIndexedSearchMilliseconds << " milliseconds per query\n";
+
+        std::cout << "linear search average: "<< averageLinearSearchMilliseconds << " milliseconds per query\n";
+    }
 }
 
 
