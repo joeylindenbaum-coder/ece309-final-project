@@ -2754,6 +2754,26 @@ TEST(index_search_matches_linear_search_and_prints_average_times) {
 }
 
 
+TEST(graph_reports_missing_requirement) {
+    DepGraph graph;
+
+
+    graph.add_node("write summary");
+    graph.add_edge("write summary", "read source");
+
+    std::vector<std::string> loadingOrder;
+
+    std::string errorMessage;
+
+    // read source was never added so loading should fail
+
+
+    CHECK(!graph.order_from("write summary", &loadingOrder, &errorMessage));
+    CHECK_EQ(errorMessage, std::string("missing: read source (required by write summary)"));
+}
+
+
+
 
 
 

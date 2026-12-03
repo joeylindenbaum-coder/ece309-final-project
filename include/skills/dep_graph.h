@@ -78,4 +78,15 @@ private:
     //            std::vector<std::string>& path, std::vector<std::string>* out,
     //            std::string* error) const;
     // (or write it as a free function in an anonymous namespace in the .cpp).
+
+    bool check_requirements(
+    const std::string& skillName,
+    std::unordered_map<std::string, int>& visitStatus,
+    std::vector<std::string>& activeSkills,
+    std::vector<std::string>* loadingOrder,
+    std::string* errorMessage) const;
+
+
+
+
 };

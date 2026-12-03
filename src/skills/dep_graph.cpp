@@ -122,119 +122,138 @@ bool DepGraph::order_from(const std::string& root, std::vector<std::string>* out
     //  * Separators are exactly " -> " (space, dash, greater-than, space).
 
 
+    bool rootExists = has_node(root);
 
-    bool startingSkillExists = has_node(root);
+    if (rootExists == false) {
+        std::string missingRootMessage = "unknown: ";
 
-    if (startingSkillExists == true) {
-        // clear any old results so this call starts with an empty loading order
-        out->clear();
+        missingRootMessage += root;
 
-        // zero means not started, one means on our current path, and two means finished
-        std::unordered_map<std::string, int> skillStatus;
+        *error = missingRootMessage;
 
-        // these vectors work together so each skill has a position telling us which requirement to check next
-        std::vector<std::string> currentPath;
-        std::vector<std::size_t> nextRequirementOnPath;
+        return false;
+    }
 
-        // start with the root and save zero because we have not checked any of its requirements yet
-        skillStatus.insert({root, 1});
-        currentPath.push_back(root);
-        nextRequirementOnPath.push_back(0);
 
-        while (currentPath.empty() == false) {
-            // the last skill on the path is the one we are working on right now
-            std::size_t currentPosition = currentPath.size() - 1;
-            std::string currentSkill = currentPath[currentPosition];
 
-            const std::vector<std::string>& skillRequirements =
-                requires_.at(currentSkill);
+    std::vector<std::string> activeSkills;
 
-            std::size_t requirementNumber =
-                nextRequirementOnPath[currentPosition];
+    std::unordered_map<std::string, int> visitStatus;
 
-            if (requirementNumber == skillRequirements.size()) {
-                // we reached the end of its requirements so they are finished and this skill can go after them
-                skillStatus[currentSkill] = 2;
-                out->push_back(currentSkill);
 
-                // take both entries off so we return to the skill that was waiting underneath
-                currentPath.pop_back();
-                nextRequirementOnPath.pop_back();
+
+    // these are just the results from this search so remove any old ones
+
+    out->clear();
+
+    bool searchFinished = check_requirements(root, visitStatus, activeSkills, out, error);
+
+    return searchFinished;
+
+}
+
+
+    bool DepGraph::check_requirements(const std::string& skillName, std::unordered_map<std::string, int>& visitStatus, std::vector<std::string>& activeSkills,std::vector<std::string>* loadingOrder, std::string* errorMessage) const {
+
+    // one means gray. this skill is being checked, so keep it on the path until all requirements  finished
+    visitStatus[skillName] = 1;
+
+    activeSkills.push_back(skillName);
+
+    const std::vector<std::string>& requiredSkills = requires_.at(skillName);
+
+    for (std::size_t requirementIndex = 0; requirementIndex < requiredSkills.size(); requirementIndex++) {
+
+        std::string requirementName = requiredSkills[requirementIndex];
+
+        bool requirementExists = has_node(requirementName);
+
+        // check existence first because an edge can point to a skill that was never added to the graph
+
+        if (requirementExists == false) {
+
+            std::string missingRequirementMessage = "missing: ";
+            missingRequirementMessage += requirementName;
+            missingRequirementMessage += " (required by ";
+            missingRequirementMessage += skillName;
+            missingRequirementMessage += ")";
+
+
+            *errorMessage = missingRequirementMessage;
+
+            return false;
+        }
+
+        // an entry starts at zero when it is first accessed in this map zero means white, one means gray, and two means black
+
+        int requirementStatus = visitStatus[requirementName];
+
+        if (requirementStatus == 1) {
+
+            std::string cycleMessage = "cycle: ";
+
+            bool reachedCycleStart = false;
+
+            // the path may start before the cycle does. only start adding names when we reach the skill that was repeated
+
+            for (const std::string& pathSkill : activeSkills) {
+
+                if (pathSkill == requirementName) {
+
+                    reachedCycleStart = true;
+                }
+
+
+                if (reachedCycleStart == true) {
+
+                    cycleMessage += pathSkill;
+                    cycleMessage += " -> ";
+
+                }
             }
-            else {
-                std::string requiredSkill =
-                    skillRequirements[requirementNumber];
 
-                // move this forward before going deeper so we do not check the same requirement when we return
-                nextRequirementOnPath[currentPosition] += 1;
+            // repeat the starting skill at the end to close the cycle
 
-                bool requirementCheckPassed = true;
-                bool requiredSkillExists = has_node(requiredSkill);
+            cycleMessage += requirementName;
+            *errorMessage = cycleMessage;
 
-                if (requiredSkillExists == false) {
-                    // this skill was listed as a requirement but was never added as a node
-                    *error = "missing: " + requiredSkill +
-                             " (required by " + currentSkill + ")";
+            return false;
+        }
 
-                    requirementCheckPassed = false;
-                }
-                else {
-                    // a skill without an entry gets zero when we access it in this local map
-                    int requiredSkillStatus = skillStatus[requiredSkill];
 
-                    if (requiredSkillStatus == 0) {
-                        // we have not started this skill so put it on the path and check its requirements next
-                        skillStatus[requiredSkill] = 1;
-                        currentPath.push_back(requiredSkill);
-                        nextRequirementOnPath.push_back(0);
-                    }
-                    else if (requiredSkillStatus == 1) {
-                        // this skill is still on our path so following it would bring us back around in a cycle
-                        std::size_t cycleStartIndex = 0;
+        else if (requirementStatus == 0) {
+            // this requirement has not been checked yet. the recursive call finishes its requirements before we continue with this skill
 
-                        while (cycleStartIndex < currentPath.size() &&
-                               currentPath[cycleStartIndex] != requiredSkill) {
-                            cycleStartIndex += 1;
-                        }
+            bool requirementFinished = check_requirements(requirementName, visitStatus, activeSkills, loadingOrder, errorMessage);
 
-                        std::string cycleMessage = "cycle: ";
-                        std::size_t pathIndex = cycleStartIndex;
+            if (requirementFinished == false) {
 
-                        // start at the repeated skill so earlier parts of the path are not included in the cycle
-                        while (pathIndex < currentPath.size()) {
-                            cycleMessage += currentPath[pathIndex];
-                            cycleMessage += " -> ";
-                            pathIndex += 1;
-                        }
+                return false;
 
-                        // repeat the skill at the end to show where the path comes back to itself
-                        cycleMessage += requiredSkill;
-                        *error = cycleMessage;
-
-                        requirementCheckPassed = false;
-                    }
-
-                    // if its status was two we leave it alone because it is already in the loading order
-                }
-
-                if (requirementCheckPassed == false) {
-                    return false;
-                }
             }
         }
 
-        // nothing is left on the path so every reachable skill finished without an error
-        return true;
+        else {
+
+            // this requirement is black, so an earlier call already added it to the loading order and we do not need to add it again
+            continue;
+        }
     }
-    else {
-        *error = "unknown: " + root;
-        return false;
-    }
+
+    // nothing failed and all requirements are finished. this skill is finished too, so take it off the active path and put it in the result
+
+    visitStatus[skillName] = 2;
+
+    activeSkills.pop_back();
+    loadingOrder->push_back(skillName);
+
+    return true;
 
 
 }
 
 std::vector<std::string> DepGraph::dependents(const std::string& name) const {
+    
     // done: BFS over the reversed edges.
     // Clues:
     //  * Mark `name` itself as seen before you start, so a cycle can't add
@@ -322,7 +341,7 @@ std::vector<std::string> DepGraph::dependents(const std::string& name) const {
             result.push_back(nextLevelSkills[index]);
             skillsToCheck.push(nextLevelSkills[index]);
 
-            
+
         }
     }
 
