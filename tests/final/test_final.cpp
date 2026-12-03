@@ -1982,7 +1982,7 @@ TEST(pol_nested_chain_preserves_decisions) {
 
 
     PolicyChain outerDenyChain;
-    
+
     auto innerDenyChain = std::make_unique<PolicyChain>();
 
 
@@ -2039,6 +2039,322 @@ TEST(pol_nested_chain_preserves_decisions) {
 }
 
 
+
+
+TEST(graph_chain_updates_when_requirement_is_added) {
+
+
+    DepGraph graph;
+
+
+    REQUIRE(graph.add_node("make-chart"));
+
+    REQUIRE(graph.add_node("calculate-totals"));
+    REQUIRE(graph.add_edge("make-chart", "calculate-totals"));
+
+
+
+
+    std::vector<std::string> loadingOrder;
+
+    std::string error;
+
+
+    // start with two skills so calculating totals should come before making the chart
+
+    bool orderWasFound = graph.order_from("make-chart", &loadingOrder, &error);
+
+
+    REQUIRE(orderWasFound);
+
+    REQUIRE(loadingOrder.size() == 2);
+
+
+
+    CHECK_EQ(loadingOrder[0], std::string("calculate-totals"));
+    CHECK_EQ(loadingOrder[1], std::string("make-chart"));
+
+
+
+    // now extend the chain because calculating totals also needs the data
+
+    REQUIRE(graph.add_node("read-data"));
+    REQUIRE(graph.add_edge("calculate-totals", "read-data"));
+
+
+
+    // use the same vector again so we also check that the old result gets replaced
+    orderWasFound = graph.order_from("make-chart", &loadingOrder, &error);
+
+
+
+    REQUIRE(orderWasFound);
+    REQUIRE(loadingOrder.size() == 3);
+
+    CHECK_EQ(loadingOrder[0], std::string("read-data"));
+
+    CHECK_EQ(loadingOrder[1], std::string("calculate-totals"));
+
+    CHECK_EQ(loadingOrder[2], std::string("make-chart"));
+}
+
+
+
+
+TEST(graph_diamond_checks_each_branch_then_together) {
+
+    DepGraph graph;
+
+
+
+
+    REQUIRE(graph.add_node("summary"));
+    REQUIRE(graph.add_node("totals"));
+    REQUIRE(graph.add_node("chart"));
+
+    REQUIRE(graph.add_node("read"));
+
+
+
+
+    REQUIRE(graph.add_edge("summary", "totals"));
+    REQUIRE(graph.add_edge("summary", "chart"));
+    REQUIRE(graph.add_edge("totals", "read"));
+    REQUIRE(graph.add_edge("chart", "read"));
+
+
+    std::vector<std::string> loadingOrder;
+
+    std::string error;
+
+
+    // first check the totals branch on its own because it needs read before totals
+
+    bool orderWasFound = graph.order_from("totals", &loadingOrder, &error);
+
+
+    REQUIRE(orderWasFound);
+
+    REQUIRE(loadingOrder.size() == 2);
+
+
+
+    CHECK_EQ(loadingOrder[0], std::string("read"));
+    CHECK_EQ(loadingOrder[1], std::string("totals"));
+
+
+
+    // now check the chart branch on its own which also needs read first
+    orderWasFound = graph.order_from("chart", &loadingOrder, &error);
+
+
+    REQUIRE(orderWasFound);
+    REQUIRE(loadingOrder.size() == 2);
+
+
+    CHECK_EQ(loadingOrder[0], std::string("read"));
+
+    CHECK_EQ(loadingOrder[1], std::string("chart"));
+
+
+
+    // finally start from summary so both branches are part of the same search
+
+    orderWasFound = graph.order_from("summary", &loadingOrder, &error);
+
+
+    REQUIRE(orderWasFound);
+
+
+    // all four skills should appear and read should not be repeated for the second branch
+
+    REQUIRE(loadingOrder.size() == 4);
+
+    CHECK_EQ(loadingOrder[0], std::string("read"));
+    CHECK_EQ(loadingOrder[1], std::string("totals"));
+    CHECK_EQ(loadingOrder[2], std::string("chart"));
+    CHECK_EQ(loadingOrder[3], std::string("summary"));
+
+
+}
+
+
+TEST(graph_self_loop_changes_success_to_failure) {
+
+    DepGraph graph;
+
+    REQUIRE(graph.add_node("load-settings"));
+
+
+
+    std::vector<std::string> loadingOrder;
+    std::string error;
+
+
+    // with no requirements this skill should load by itself
+
+    bool orderWasFound = graph.order_from("load-settings", &loadingOrder, &error);
+
+
+
+    REQUIRE(orderWasFound);
+
+    REQUIRE(loadingOrder.size() == 1);
+    CHECK_EQ(loadingOrder[0], std::string("load-settings"));
+
+
+
+
+    // now make it require itself so the search should find a cycle
+
+    REQUIRE(graph.add_edge("load-settings", "load-settings"));
+
+    orderWasFound = graph.order_from("load-settings", &loadingOrder, &error);
+
+
+    bool cycleWasRejected = orderWasFound == false;
+
+    bool cycleMessageWasCorrect = error == "cycle: load-settings -> load-settings";
+
+
+    CHECK(cycleWasRejected);
+
+    CHECK(cycleMessageWasCorrect);
+    
+}
+
+
+TEST(graph_reports_cycle_after_last_connection_is_added) {
+
+    DepGraph graph;
+
+    REQUIRE(graph.add_node("create-report"));
+
+    REQUIRE(graph.add_node("calculate-totals"));
+    REQUIRE(graph.add_node("clean-data"));
+    REQUIRE(graph.add_node("read-file"));
+
+
+
+    REQUIRE(graph.add_edge("create-report", "calculate-totals"));
+    REQUIRE(graph.add_edge("calculate-totals", "clean-data"));
+    REQUIRE(graph.add_edge("clean-data", "read-file"));
+
+
+
+    std::vector<std::string> loadingOrder;
+
+    std::string error;
+
+
+    // this should work because we read the file, clean the data, calculate totals, then create the report
+
+    bool orderWasFound = graph.order_from("create-report", &loadingOrder, &error);
+
+
+
+    REQUIRE(orderWasFound);
+
+    REQUIRE(loadingOrder.size() == 4);
+
+
+    CHECK_EQ(loadingOrder[0], std::string("read-file"));
+    CHECK_EQ(loadingOrder[1], std::string("clean-data"));
+
+    CHECK_EQ(loadingOrder[2], std::string("calculate-totals"));
+    CHECK_EQ(loadingOrder[3], std::string("create-report"));
+
+
+
+
+    // make reading the file require the totals so these three skills now depend on each other in a cycle
+
+    REQUIRE(graph.add_edge("read-file", "calculate-totals"));
+
+    orderWasFound = graph.order_from("create-report", &loadingOrder, &error);
+
+
+    bool cycleWasRejected = orderWasFound == false;
+
+    // create-report leads into the cycle but is not part of it so its name should be left out
+    bool cycleMessageWasCorrect = error == "cycle: calculate-totals -> clean-data -> read-file -> calculate-totals";
+
+
+    CHECK(cycleWasRejected);
+    CHECK(cycleMessageWasCorrect);
+
+}
+
+
+
+TEST(graph_dependents_stays_correct_as_connections_are_added) {
+    DepGraph graph;
+
+
+    REQUIRE(graph.add_node("read-source"));
+    REQUIRE(graph.add_node("write-summary"));
+    REQUIRE(graph.add_node("make-table"));
+
+
+
+    REQUIRE(graph.add_edge("write-summary", "read-source"));
+    REQUIRE(graph.add_edge("make-table", "read-source"));
+
+
+    // write-summary was connected first but make-table should come first alphabetically
+    std::vector<std::string> dependentSkills = graph.dependents("read-source");
+
+
+    REQUIRE(dependentSkills.size() == 2);
+
+
+    CHECK_EQ(dependentSkills[0], std::string("make-table"));
+
+    CHECK_EQ(dependentSkills[1], std::string("write-summary"));
+
+
+
+    // now add a skill that depends on both branches so there are two paths to it
+
+    REQUIRE(graph.add_node("archive-output"));
+    REQUIRE(graph.add_edge("archive-output", "write-summary"));
+    REQUIRE(graph.add_edge("archive-output", "make-table"));
+
+
+
+    dependentSkills = graph.dependents("read-source");
+
+
+    // archive-output should appear once and come after the two direct dependents
+
+    REQUIRE(dependentSkills.size() == 3);
+
+
+    CHECK_EQ(dependentSkills[0], std::string("make-table"));
+    CHECK_EQ(dependentSkills[1], std::string("write-summary"));
+    CHECK_EQ(dependentSkills[2], std::string("archive-output"));
+
+
+
+    // connect back around to create a cycle and check that the result does not change
+
+    REQUIRE(graph.add_edge("read-source", "archive-output"));
+
+
+    dependentSkills = graph.dependents("read-source");
+
+
+    // there should still be just three entries with no repeated skills or read-source itself
+
+    REQUIRE(dependentSkills.size() == 3);
+
+
+    CHECK_EQ(dependentSkills[0], std::string("make-table"));
+    CHECK_EQ(dependentSkills[1], std::string("write-summary"));
+    CHECK_EQ(dependentSkills[2], std::string("archive-output"));
+
+    
+}
 
 
 
